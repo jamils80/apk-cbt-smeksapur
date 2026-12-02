@@ -10,6 +10,11 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+      - name: Download Logo Sekolah dari Google Drive
+        run: |
+          mkdir -p app/src/main/res/drawable
+          curl -L "https://drive.google.com/uc?export=download&id=1KZZymSyz_c9hLLoV2Rcx5_VrabMre6Db" -o /tmp/logo_raw
+          python3 -c "from PIL import Image; Image.open('/tmp/logo_raw').convert('RGBA').save('app/src/main/res/drawable/logo_sekolah.png')" || cp /tmp/logo_raw app/src/main/res/drawable/logo_sekolah.png
       - name: Accept Android SDK Licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
       - uses: gradle/actions/setup-gradle@v3
