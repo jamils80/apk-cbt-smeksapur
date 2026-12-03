@@ -1,21 +1,31 @@
 package id.sch.smkn1purwoasri.cbt;
 
 import android.annotation.SuppressLint;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.os.Bundle;
-import android.view.View;
-import android.view.WindowManager;
-import android.webkit.WebChromeClient;
+import android.text.InputType;
+import android.view.Gravity;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String URL_CBT = "https://jamils80.github.io/cbt-smeksapur/";
+    private static final String URL_ONLINE = "https://jamils80.github.io/cbt-smeksapur/";
+    private static final String URL_OFFLINE_DOMAIN = "http://cbt.smeksapur.local/cbt/";
+    private static final String DEFAULT_IP_OFFLINE = "192.172.3.200";
+
     private WebView webView;
+    private SharedPreferences prefs;
     private long backPressedTime = 0;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -23,51 +33,123 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Layar penuh & cegah layar mati saat ujian
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        aktifkanFullscreen();
+        prefs = getSharedPreferences("CBT_MODE_PREFS", MODE_PRIVATE);
 
+        FrameLayout rootLayout = new FrameLayout(this);
         webView = new WebView(this);
-        setContentView(webView);
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        // Tombol Melayang Ganti Mode di Pojok Kiri Bawah
+        Button btnSwitch = new Button(this);
+        btnSwitch.setText("⇄ Mode");
+        btnSwitch.setTextSize(11f);
+        btnSwitch.setTextColor(Color.WHITE);
+        btnSwitch.setBackgroundColor(Color.parseColor("#CC1E3A8A"));
+        btnSwitch.setPadding(24, 8, 24, 8);
+        FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+        );
+        btnParams.gravity = Gravity.BOTTOM | Gravity.START;
+        btnParams.setMargins(24, 0, 0, 24);
+        rootLayout.addView(btnSwitch, btnParams);
+
+        setContentView(rootLayout);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        settings.setAllowFileAccess(true);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
-        settings.setBuiltInZoomControls(false);
-        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        webView.clearCache(true);
 
         webView.setWebViewClient(new WebViewClient());
-        webView.setWebChromeClient(new WebChromeClient());
-        webView.loadUrl(URL_CBT);
 
-        // Tekan tombol Back 2x untuk keluar agar siswa tidak ter-logout tidak sengaja
+        btnSwitch.setOnClickListener(v -> tampilkanDialogPilihMode());
+        tampilkanDialogPilihMode();
+
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (System.currentTimeMillis() - backPressedTime < 2000) {
+                if (webView.canGoBack()) {
+                    webView.goBack();
+                } else if (System.currentTimeMillis() - backPressedTime < 2000) {
                     finish();
                 } else {
                     backPressedTime = System.currentTimeMillis();
-                    Toast.makeText(MainActivity.this, "Tekan kembali sekali lagi untuk keluar aplikasi", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "Tekan kembali sekali lagi untuk keluar", Toast.LENGTH_SHORT).show();
                 }
             }
         });
     }
 
-    private void aktifkanFullscreen() {
-        getWindow().getDecorView().setSystemUiVisibility(
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            | View.SYSTEM_UI_FLAG_FULLSCREEN
-            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-        );
+    private void tampilkanDialogPilihMode() {
+        String savedIp = prefs.getString("custom_ip_offline", DEFAULT_IP_OFFLINE);
+        String[] pilihan = {
+            "🌐 Mode Online (Internet / GitHub)",
+            "📡 Mode Offline LAN (cbt.smeksapur.local)",
+            "🔌 Mode Offline IP (" + savedIp + ")",
+            "⚙️ Ubah IP Address Server Offline"
+        };
+
+        new AlertDialog.Builder(this)
+            .setTitle("Pilih Server Ujian CBT Siswa")
+            .setCancelable(false)
+            .setItems(pilihan, (dialog, which) -> {
+                if (which == 0) {
+                    muatServer(URL_ONLINE);
+                } else if (which == 1) {
+                    muatServer(URL_OFFLINE_DOMAIN);
+                } else if (which == 2) {
+                    muatServer(formatUrlSiswa(savedIp));
+                } else if (which == 3) {
+                    tampilkanDialogInputIP(savedIp);
+                }
+            })
+            .show();
     }
 
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) aktifkanFullscreen();
+    private void tampilkanDialogInputIP(String currentIp) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(50, 24, 50, 12);
+
+        final EditText inputIp = new EditText(this);
+        inputIp.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        inputIp.setHint("Contoh: 192.172.3.200 atau 192.168.1.10/cbt");
+        inputIp.setText(currentIp);
+        inputIp.setSelection(currentIp.length());
+        layout.addView(inputIp);
+
+        new AlertDialog.Builder(this)
+            .setTitle("Pengaturan IP Server Offline")
+            .setMessage("Masukkan IP Address atau alamat folder server lokal:")
+            .setView(layout)
+            .setCancelable(false)
+            .setPositiveButton("Simpan & Hubungkan", (d, w) -> {
+                String ipBaru = inputIp.getText().toString().trim();
+                if (ipBaru.isEmpty()) ipBaru = DEFAULT_IP_OFFLINE;
+                prefs.edit().putString("custom_ip_offline", ipBaru).apply();
+                Toast.makeText(this, "IP Server disimpan: " + ipBaru, Toast.LENGTH_SHORT).show();
+                muatServer(formatUrlSiswa(ipBaru));
+            })
+            .setNegativeButton("Batal", (d, w) -> tampilkanDialogPilihMode())
+            .show();
+    }
+
+    private String formatUrlSiswa(String rawIp) {
+        String clean = rawIp.replaceFirst("^https?://", "").replaceAll("/+$", "");
+        return "http://" + clean + "/";
+    }
+
+    private void muatServer(String url) {
+        webView.clearCache(true);
+        webView.loadUrl(url);
     }
 }
