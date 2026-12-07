@@ -5,8 +5,12 @@ import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -23,10 +27,31 @@ public class MainActivity extends AppCompatActivity {
     private static final String URL_ONLINE = "https://jamils80.github.io/cbt-smeksapur/";
     private static final String URL_OFFLINE_DOMAIN = "http://cbt.smeksapur.local/cbt/";
     private static final String DEFAULT_IP_OFFLINE = "192.172.3.200";
+    private static final long AUTO_HIDE_DELAY_MS = 3000L; // 3 detik diam -> otomatis sembunyi
 
     private WebView webView;
+    private Button btnSwitch;
     private SharedPreferences prefs;
     private long backPressedTime = 0;
+
+    private final Handler handlerAutoHide = new Handler(Looper.getMainLooper());
+    private final Runnable runnableHideButton = new Runnable() {
+        @Override
+        public void run() {
+            if (btnSwitch != null && btnSwitch.getVisibility() == View.VISIBLE) {
+                btnSwitch.animate()
+                        .alpha(0f)
+                        .translationY(btnSwitch.getHeight() + 40f)
+                        .setDuration(300)
+                        .withEndAction(() -> {
+                            if (btnSwitch != null) {
+                                btnSwitch.setVisibility(View.GONE);
+                            }
+                        })
+                        .start();
+            }
+        }
+    };
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -43,7 +68,7 @@ public class MainActivity extends AppCompatActivity {
         ));
 
         // Tombol Melayang Ganti Mode di Pojok Kiri Bawah
-        Button btnSwitch = new Button(this);
+        btnSwitch = new Button(this);
         btnSwitch.setText("⇄ Mode");
         btnSwitch.setTextSize(11f);
         btnSwitch.setTextColor(Color.WHITE);
@@ -71,7 +96,13 @@ public class MainActivity extends AppCompatActivity {
 
         webView.setWebViewClient(new WebViewClient());
 
-        btnSwitch.setOnClickListener(v -> tampilkanDialogPilihMode());
+        btnSwitch.setOnClickListener(v -> {
+            resetTimerTombolMode();
+            tampilkanDialogPilihMode();
+        });
+
+        // Mulai hitung mundur auto-hide saat pertama kali tampil
+        resetTimerTombolMode();
         tampilkanDialogPilihMode();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -89,6 +120,37 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev.getAction() == MotionEvent.ACTION_DOWN || ev.getAction() == MotionEvent.ACTION_MOVE) {
+            resetTimerTombolMode();
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private void resetTimerTombolMode() {
+        if (btnSwitch == null) return;
+
+        handlerAutoHide.removeCallbacks(runnableHideButton);
+        btnSwitch.animate().cancel();
+
+        if (btnSwitch.getVisibility() != View.VISIBLE) {
+            btnSwitch.setVisibility(View.VISIBLE);
+            btnSwitch.setAlpha(0f);
+            btnSwitch.setTranslationY(40f);
+            btnSwitch.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(220)
+                    .start();
+        } else {
+            btnSwitch.setAlpha(1f);
+            btnSwitch.setTranslationY(0f);
+        }
+
+        handlerAutoHide.postDelayed(runnableHideButton, AUTO_HIDE_DELAY_MS);
+    }
+
     private void tampilkanDialogPilihMode() {
         String savedIp = prefs.getString("custom_ip_offline", DEFAULT_IP_OFFLINE);
         String[] pilihan = {
@@ -102,6 +164,7 @@ public class MainActivity extends AppCompatActivity {
             .setTitle("Pilih Server Ujian CBT Siswa")
             .setCancelable(false)
             .setItems(pilihan, (dialog, which) -> {
+                resetTimerTombolMode();
                 if (which == 0) {
                     muatServer(URL_ONLINE);
                 } else if (which == 1) {
@@ -137,6 +200,7 @@ public class MainActivity extends AppCompatActivity {
                 if (ipBaru.isEmpty()) ipBaru = DEFAULT_IP_OFFLINE;
                 prefs.edit().putString("custom_ip_offline", ipBaru).apply();
                 Toast.makeText(this, "IP Server disimpan: " + ipBaru, Toast.LENGTH_SHORT).show();
+                resetTimerTombolMode();
                 muatServer(formatUrlSiswa(ipBaru));
             })
             .setNegativeButton("Batal", (d, w) -> tampilkanDialogPilihMode())
@@ -151,5 +215,11 @@ public class MainActivity extends AppCompatActivity {
     private void muatServer(String url) {
         webView.clearCache(true);
         webView.loadUrl(url);
+    }
+
+    @Override
+    protected void onDestroy() {
+        handlerAutoHide.removeCallbacks(runnableHideButton);
+        super.onDestroy();
     }
 }
