@@ -4,13 +4,12 @@ import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
-import android.view.View;
-import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -27,31 +26,16 @@ public class MainActivity extends AppCompatActivity {
     private static final String URL_ONLINE = "https://jamils80.github.io/cbt-smeksapur/";
     private static final String URL_OFFLINE_DOMAIN = "http://cbt.smeksapur.local/cbt/";
     private static final String DEFAULT_IP_OFFLINE = "192.172.3.200";
-    private static final long AUTO_HIDE_DELAY_MS = 3000L; // 3 detik diam -> otomatis sembunyi
+    private static final long AUTO_MINIMIZE_DELAY_MS = 3000L; // 3 detik diam -> merapat ke pinggir kiri
 
     private WebView webView;
     private Button btnSwitch;
     private SharedPreferences prefs;
     private long backPressedTime = 0;
+    private boolean isModeExpanded = true;
 
-    private final Handler handlerAutoHide = new Handler(Looper.getMainLooper());
-    private final Runnable runnableHideButton = new Runnable() {
-        @Override
-        public void run() {
-            if (btnSwitch != null && btnSwitch.getVisibility() == View.VISIBLE) {
-                btnSwitch.animate()
-                        .alpha(0f)
-                        .translationY(btnSwitch.getHeight() + 40f)
-                        .setDuration(300)
-                        .withEndAction(() -> {
-                            if (btnSwitch != null) {
-                                btnSwitch.setVisibility(View.GONE);
-                            }
-                        })
-                        .start();
-            }
-        }
-    };
+    private final Handler handlerMinimize = new Handler(Looper.getMainLooper());
+    private final Runnable runnableMinimizeButton = this::minimizeTombolMode;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -67,19 +51,32 @@ public class MainActivity extends AppCompatActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT
         ));
 
-        // Tombol Melayang Ganti Mode di Pojok Kiri Bawah
+        // Tombol Melayang Ganti Mode (Model Tab Docking Merapat ke Pinggir Kiri Bawah)
         btnSwitch = new Button(this);
         btnSwitch.setText("⇄ Mode");
         btnSwitch.setTextSize(11f);
+        btnSwitch.setAllCaps(false);
         btnSwitch.setTextColor(Color.WHITE);
-        btnSwitch.setBackgroundColor(Color.parseColor("#CC1E3A8A"));
-        btnSwitch.setPadding(24, 8, 24, 8);
+        btnSwitch.setMinimumWidth(0);
+        btnSwitch.setMinWidth(0);
+        btnSwitch.setMinimumHeight(0);
+        btnSwitch.setMinHeight(0);
+        btnSwitch.setPadding(24, 14, 28, 14);
+        btnSwitch.setElevation(8f);
+
+        GradientDrawable bgTab = new GradientDrawable();
+        bgTab.setColor(Color.parseColor("#D91E3A8A"));
+        // Sudut kiri rata menempel tepi layar (0), sudut kanan melengkung (28)
+        bgTab.setCornerRadii(new float[]{0f, 0f, 28f, 28f, 28f, 28f, 0f, 0f});
+        bgTab.setStroke(2, Color.parseColor("#66FFFFFF"));
+        btnSwitch.setBackground(bgTab);
+
         FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT
         );
         btnParams.gravity = Gravity.BOTTOM | Gravity.START;
-        btnParams.setMargins(24, 0, 0, 24);
+        btnParams.setMargins(0, 0, 0, 36); // Margin kiri = 0 agar menempel persis di tepi layar
         rootLayout.addView(btnSwitch, btnParams);
 
         setContentView(rootLayout);
@@ -94,24 +91,20 @@ public class MainActivity extends AppCompatActivity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         webView.clearCache(true);
 
-        // Jembatan JS untuk mendeteksi klik khusus pada area background di luar kotak ujian
-        webView.addJavascriptInterface(new BackgroundTouchBridge(), "AndroidModeBridge");
+        webView.setWebViewClient(new WebViewClient());
 
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                pasangPendeteksiKlikBackground(view);
+        // Klik 1 (saat posisi minimize di pinggir): tampilkan penuh tombol "⇄ Mode"
+        // Klik 2 (saat sudah tampil penuh): buka dialog pilihan server/mode
+        btnSwitch.setOnClickListener(v -> {
+            if (!isModeExpanded) {
+                expandTombolMode();
+            } else {
+                expandTombolMode();
+                tampilkanDialogPilihMode();
             }
         });
 
-        btnSwitch.setOnClickListener(v -> {
-            resetTimerTombolMode();
-            tampilkanDialogPilihMode();
-        });
-
-        // Tampilkan sebentar saat aplikasi baru dibuka, lalu sembunyi otomatis
-        resetTimerTombolMode();
+        expandTombolMode();
         tampilkanDialogPilihMode();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -129,57 +122,36 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void pasangPendeteksiKlikBackground(WebView view) {
-        String js = "javascript:(function() {" +
-                "if (window._cbtBgListenerInstalled) return;" +
-                "window._cbtBgListenerInstalled = true;" +
-                "document.addEventListener('pointerdown', function(e) {" +
-                "  var el = e.target;" +
-                "  if (!el) return;" +
-                "  if (el.closest('.card, .swal2-container, .modal-bantuan-backdrop, button, input, select, textarea, a, label')) return;" +
-                "  var tag = (el.tagName || '').toUpperCase();" +
-                "  var isBg = (tag === 'BODY' || tag === 'HTML' || " +
-                "              el.classList.contains('bg-animated') || " +
-                "              el.classList.contains('bg-overlay') || " +
-                "              el.classList.contains('container') || " +
-                "              el.id === 'bg-overlay' || " +
-                "              el.id === 'canvas-partikel');" +
-                "  if (isBg && window.AndroidModeBridge) {" +
-                "    window.AndroidModeBridge.onBackgroundClick();" +
-                "  }" +
-                "}, true);" +
-                "})();";
-        view.evaluateJavascript(js, null);
-    }
-
-    private class BackgroundTouchBridge {
-        @JavascriptInterface
-        public void onBackgroundClick() {
-            runOnUiThread(() -> resetTimerTombolMode());
-        }
-    }
-
-    private void resetTimerTombolMode() {
+    private void expandTombolMode() {
         if (btnSwitch == null) return;
-
-        handlerAutoHide.removeCallbacks(runnableHideButton);
+        handlerMinimize.removeCallbacks(runnableMinimizeButton);
         btnSwitch.animate().cancel();
 
-        if (btnSwitch.getVisibility() != View.VISIBLE) {
-            btnSwitch.setVisibility(View.VISIBLE);
-            btnSwitch.setAlpha(0f);
-            btnSwitch.setTranslationY(40f);
-            btnSwitch.animate()
-                    .alpha(1f)
-                    .translationY(0f)
-                    .setDuration(220)
-                    .start();
-        } else {
-            btnSwitch.setAlpha(1f);
-            btnSwitch.setTranslationY(0f);
-        }
+        isModeExpanded = true;
+        btnSwitch.setText("⇄ Mode");
+        btnSwitch.setPadding(24, 14, 28, 14);
+        btnSwitch.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(200)
+                .start();
 
-        handlerAutoHide.postDelayed(runnableHideButton, AUTO_HIDE_DELAY_MS);
+        handlerMinimize.postDelayed(runnableMinimizeButton, AUTO_MINIMIZE_DELAY_MS);
+    }
+
+    private void minimizeTombolMode() {
+        if (btnSwitch == null) return;
+        handlerMinimize.removeCallbacks(runnableMinimizeButton);
+        btnSwitch.animate().cancel();
+
+        isModeExpanded = false;
+        btnSwitch.setText("⇄");
+        btnSwitch.setPadding(14, 14, 18, 14);
+        btnSwitch.animate()
+                .translationX(0f)
+                .alpha(0.75f)
+                .setDuration(250)
+                .start();
     }
 
     private void tampilkanDialogPilihMode() {
@@ -195,7 +167,7 @@ public class MainActivity extends AppCompatActivity {
             .setTitle("Pilih Server Ujian CBT Siswa")
             .setCancelable(false)
             .setItems(pilihan, (dialog, which) -> {
-                resetTimerTombolMode();
+                expandTombolMode();
                 if (which == 0) {
                     muatServer(URL_ONLINE);
                 } else if (which == 1) {
@@ -231,7 +203,7 @@ public class MainActivity extends AppCompatActivity {
                 if (ipBaru.isEmpty()) ipBaru = DEFAULT_IP_OFFLINE;
                 prefs.edit().putString("custom_ip_offline", ipBaru).apply();
                 Toast.makeText(this, "IP Server disimpan: " + ipBaru, Toast.LENGTH_SHORT).show();
-                resetTimerTombolMode();
+                expandTombolMode();
                 muatServer(formatUrlSiswa(ipBaru));
             })
             .setNegativeButton("Batal", (d, w) -> tampilkanDialogPilihMode())
@@ -250,7 +222,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        handlerAutoHide.removeCallbacks(runnableHideButton);
+        handlerMinimize.removeCallbacks(runnableMinimizeButton);
         super.onDestroy();
     }
 }
