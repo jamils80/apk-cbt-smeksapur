@@ -9,8 +9,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -94,14 +94,23 @@ public class MainActivity extends AppCompatActivity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         webView.clearCache(true);
 
-        webView.setWebViewClient(new WebViewClient());
+        // Jembatan JS untuk mendeteksi klik khusus pada area background di luar kotak ujian
+        webView.addJavascriptInterface(new BackgroundTouchBridge(), "AndroidModeBridge");
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                pasangPendeteksiKlikBackground(view);
+            }
+        });
 
         btnSwitch.setOnClickListener(v -> {
             resetTimerTombolMode();
             tampilkanDialogPilihMode();
         });
 
-        // Mulai hitung mundur auto-hide saat pertama kali tampil
+        // Tampilkan sebentar saat aplikasi baru dibuka, lalu sembunyi otomatis
         resetTimerTombolMode();
         tampilkanDialogPilihMode();
 
@@ -120,12 +129,34 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (ev.getAction() == MotionEvent.ACTION_DOWN || ev.getAction() == MotionEvent.ACTION_MOVE) {
-            resetTimerTombolMode();
+    private void pasangPendeteksiKlikBackground(WebView view) {
+        String js = "javascript:(function() {" +
+                "if (window._cbtBgListenerInstalled) return;" +
+                "window._cbtBgListenerInstalled = true;" +
+                "document.addEventListener('pointerdown', function(e) {" +
+                "  var el = e.target;" +
+                "  if (!el) return;" +
+                "  if (el.closest('.card, .swal2-container, .modal-bantuan-backdrop, button, input, select, textarea, a, label')) return;" +
+                "  var tag = (el.tagName || '').toUpperCase();" +
+                "  var isBg = (tag === 'BODY' || tag === 'HTML' || " +
+                "              el.classList.contains('bg-animated') || " +
+                "              el.classList.contains('bg-overlay') || " +
+                "              el.classList.contains('container') || " +
+                "              el.id === 'bg-overlay' || " +
+                "              el.id === 'canvas-partikel');" +
+                "  if (isBg && window.AndroidModeBridge) {" +
+                "    window.AndroidModeBridge.onBackgroundClick();" +
+                "  }" +
+                "}, true);" +
+                "})();";
+        view.evaluateJavascript(js, null);
+    }
+
+    private class BackgroundTouchBridge {
+        @JavascriptInterface
+        public void onBackgroundClick() {
+            runOnUiThread(() -> resetTimerTombolMode());
         }
-        return super.dispatchTouchEvent(ev);
     }
 
     private void resetTimerTombolMode() {
